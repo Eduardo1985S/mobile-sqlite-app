@@ -11,7 +11,7 @@ import {
   Alert,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import * as SQLite from "expo-sqlite";
+import * as SQLite from "expo-sqlite/legacy";
 
 export default function App() {
   // Estados - variáveis que mudam
@@ -21,32 +21,48 @@ export default function App() {
 
   // Criar tabela e carregar dados quando app iniciar
   useEffect(() => {
-    async function initializeDatabase() {
+    function initializeDatabase() {
       try {
-        const database = await SQLite.openDatabaseAsync("party.db");
+        const database = SQLite.openDatabase("party.db");
         setDb(database);
         
         // Criar tabela se não existir
-        await database.execAsync(`
-          CREATE TABLE IF NOT EXISTS characters (
-            id INTEGER PRIMARY KEY AUTOINCREMENT, 
-            name TEXT, 
-            recruited INTEGER
+        database.transaction(tx => {
+          tx.executeSql(
+            `CREATE TABLE IF NOT EXISTS characters (
+              id INTEGER PRIMARY KEY AUTOINCREMENT, 
+              name TEXT, 
+              recruited INTEGER
+            );`,
+            [],
+            () => {
+              console.log("Tabela criada!");
+              
+              // Verificar se há dados
+              tx.executeSql(
+                "SELECT COUNT(*) as count FROM characters",
+                [],
+                (_, result) => {
+                  if (result.rows.item(0).count === 0) {
+                    // Inserir personagens iniciais
+                    tx.executeSql("INSERT INTO characters (name, recruited) VALUES (?, ?)", ["🧙‍♂️ Gandalf o Mago", 0]);
+                    tx.executeSql("INSERT INTO characters (name, recruited) VALUES (?, ?)", ["⚔️ Aragorn o Guerreiro", 1]);
+                    tx.executeSql("INSERT INTO characters (name, recruited) VALUES (?, ?)", ["🏹 Legolas o Arqueiro", 0]);
+                  }
+                  loadCharacters(database);
+                },
+                (_, error) => {
+                  console.error("Erro ao verificar dados:", error);
+                  return false;
+                }
+              );
+            },
+            (_, error) => {
+              console.error("Erro ao criar tabela:", error);
+              return false;
+            }
           );
-        `);
-        console.log("Tabela criada!");
-        
-        // Verificar se há dados
-        const result = await database.getFirstAsync("SELECT COUNT(*) as count FROM characters");
-        
-        if (result.count === 0) {
-          // Inserir personagens iniciais
-          await database.runAsync("INSERT INTO characters (name, recruited) VALUES (?, ?)", ["🧙‍♂️ Gandalf o Mago", 0]);
-          await database.runAsync("INSERT INTO characters (name, recruited) VALUES (?, ?)", ["⚔️ Aragorn o Guerreiro", 1]);
-          await database.runAsync("INSERT INTO characters (name, recruited) VALUES (?, ?)", ["🏹 Legolas o Arqueiro", 0]);
-        }
-        
-        loadCharacters(database);
+        });
       } catch (error) {
         console.error("Erro ao inicializar banco:", error);
       }
@@ -56,44 +72,69 @@ export default function App() {
   }, []);
 
   // Carregar personagens do banco
-  async function loadCharacters(database = db) {
+  function loadCharacters(database = db) {
     if (!database) return;
     
-    try {
-      const result = await database.getAllAsync("SELECT * FROM characters ORDER BY id DESC");
-      setCharacters(result);
-    } catch (error) {
-      console.error("Erro ao carregar personagens:", error);
-    }
+    database.transaction(tx => {
+      tx.executeSql(
+        "SELECT * FROM characters ORDER BY id DESC",
+        [],
+        (_, result) => {
+          const characters = [];
+          for (let i = 0; i < result.rows.length; i++) {
+            characters.push(result.rows.item(i));
+          }
+          setCharacters(characters);
+        },
+        (_, error) => {
+          console.error("Erro ao carregar personagens:", error);
+          return false;
+        }
+      );
+    });
   }
 
   // Adicionar novo personagem à party
-  async function addCharacter() {
+  function addCharacter() {
     if (newCharacter === "" || !db) return; // Se estiver vazio, não adicionar
     
-    try {
-      await db.runAsync("INSERT INTO characters (name, recruited) VALUES (?, ?)", [newCharacter, 0]);
-      console.log("Personagem salvo no banco!");
-      loadCharacters(); // Recarregar lista do banco
-      setNewCharacter(""); // Limpar campo
-    } catch (error) {
-      console.error("Erro ao adicionar personagem:", error);
-    }
+    db.transaction(tx => {
+      tx.executeSql(
+        "INSERT INTO characters (name, recruited) VALUES (?, ?)",
+        [newCharacter, 0],
+        () => {
+          console.log("Personagem salvo no banco!");
+          loadCharacters(); // Recarregar lista do banco
+          setNewCharacter(""); // Limpar campo
+        },
+        (_, error) => {
+          console.error("Erro ao adicionar personagem:", error);
+          return false;
+        }
+      );
+    });
   }
 
   // Recrutar/dispensar personagem
-  async function toggleRecruit(character) {
+  function toggleRecruit(character) {
     if (!db) return;
     
     const newStatus = character.recruited ? 0 : 1;
     
-    try {
-      await db.runAsync("UPDATE characters SET recruited = ? WHERE id = ?", [newStatus, character.id]);
-      console.log("Status atualizado no banco!");
-      loadCharacters(); // Recarregar lista do banco
-    } catch (error) {
-      console.error("Erro ao atualizar status:", error);
-    }
+    db.transaction(tx => {
+      tx.executeSql(
+        "UPDATE characters SET recruited = ? WHERE id = ?",
+        [newStatus, character.id],
+        () => {
+          console.log("Status atualizado no banco!");
+          loadCharacters(); // Recarregar lista do banco
+        },
+        (_, error) => {
+          console.error("Erro ao atualizar status:", error);
+          return false;
+        }
+      );
+    });
   }
 
   // Remover personagem da party
@@ -102,16 +143,23 @@ export default function App() {
       { text: "Não" },
       { 
         text: "Sim", 
-        onPress: async () => {
+        onPress: () => {
           if (!db) return;
           
-          try {
-            await db.runAsync("DELETE FROM characters WHERE id = ?", [character.id]);
-            console.log("Personagem removido do banco!");
-            loadCharacters(); // Recarregar lista do banco
-          } catch (error) {
-            console.error("Erro ao remover personagem:", error);
-          }
+          db.transaction(tx => {
+            tx.executeSql(
+              "DELETE FROM characters WHERE id = ?",
+              [character.id],
+              () => {
+                console.log("Personagem removido do banco!");
+                loadCharacters(); // Recarregar lista do banco
+              },
+              (_, error) => {
+                console.error("Erro ao remover personagem:", error);
+                return false;
+              }
+            );
+          });
         }
       }
     ]);
